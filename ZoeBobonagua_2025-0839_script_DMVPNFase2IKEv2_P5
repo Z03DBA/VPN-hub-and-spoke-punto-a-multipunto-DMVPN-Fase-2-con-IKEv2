@@ -1,223 +1,185 @@
-R1 (HUB / Centro)
-
-configure terminal
-
-! ==========================================================
-! 1. CONFIGURACIÓN CRIPTOGRÁFICA IKEv2 (FASE 1)
-! ==========================================================
-crypto ikev2 proposal PROP-DMVPN-V2
- encryption aes-gcm-256
- group 19
-exit
-
-crypto ikev2 profile PERFIL-IKEv2-HUB
- match identity remote address 0.0.0.0 0.0.0.0
- authentication local pre-share key ClaveDMVPN123
- authentication remote pre-share key ClaveDMVPN123
-exit
-
-! ==========================================================
-! 2. CONFIGURACIÓN DE IPsec (FASE 2)
-! ==========================================================
-crypto ipsec transform-set TS-DMVPN-V2 esp-gcm 256
- mode transport
-exit
-
-crypto ipsec profile PROTECT-DMVPN-V2
- set transform-set TS-DMVPN-V2
- set ikev2-profile PERFIL-IKEv2-HUB
-exit
-
-! ==========================================================
-! 3. INTERFACES FÍSICAS (UNDERLAY)
-! ==========================================================
-interface GigabitEthernet1/0
- description Conexión WAN Principal
- ip address 192.8.39.1 255.255.255.252
+1. CONFIGURACIÓN DEL ROUTER HUB (Cisco_IOSv_15.9-1)
+Plaintext
+! --- 1. INTERFACES FÍSICAS ---
+interface GigabitEthernet0/0
+ description WAN-Publica
+ ip address 12.8.39.1 255.255.255.0
  no shutdown
-exit
-
-! ==========================================================
-! 4. INTERFAZ TÚNEL MULTIPUNTO (OVERLAY FASE 3)
-! ==========================================================
-interface Tunnel0
- description INTERFAZ DMVPN FASE 3 HUB
+!
+interface GigabitEthernet0/1
+ description LAN-Hub
  ip address 172.16.0.1 255.255.255.0
+ no shutdown
+
+! --- 2. CONFIGURACIÓN IKEv2 (IPSec) ---
+crypto ikev2 proposal DMVPN_PROP 
+ encryption aes-cbc-256
+ integrity sha256
+ group 14
+!
+crypto ikev2 policy DMVPN_POLICY 
+ proposal DMVPN_PROP
+!
+crypto ikev2 keyring DMVPN_KEYRING
+ peer ANYWHERE
+  address 0.0.0.0 0.0.0.0
+  pre-shared-key cisco123
+!
+crypto ikev2 profile DMVPN_IKEV2_PROFILE
+ match identity remote address 0.0.0.0
+ identity local address 12.8.39.1
+ authentication remote pre-share
+ authentication local pre-share
+ keyring local DMVPN_KEYRING
+!
+crypto ipsec transform-set TS_DMVPN esp-aes 256 esp-sha256-hmac 
+ mode transport
+!
+crypto ipsec profile IPSEC_DMVPN_PROFILE
+ set transform-set TS_DMVPN 
+ set ikev2-profile DMVPN_IKEV2_PROFILE
+
+! --- 3. INTERFAZ TÚNEL mGRE (Fase 3) ---
+interface Tunnel0
+ ip address 10.0.0.1 255.255.255.0
  no ip redirects
- ip nhrp authentication TokenNHRP3
+ ip mtu 1400
+ ip tcp adjust-mss 1360
  ip nhrp network-id 99
- ip nhrp map multicast dynamic
- ! --- CLAVE FASE 3: El Hub le dice a los Spokes cómo tomar atajos ---
+ ! Comandos clave de redirección Fase 3:
  ip nhrp redirect
- tunnel source GigabitEthernet1/0
+ ip nhrp map multicast dynamic
+ tunnel source GigabitEthernet0/0
  tunnel mode gre multipoint
- tunnel protection ipsec profile PROTECT-DMVPN-V2
- no shutdown
-exit
+ tunnel protection ipsec profile IPSEC_DMVPN_PROFILE
 
-! ==========================================================
-! 5. ENRUTAMIENTO DINÁMICO (EIGRP)
-! ==========================================================
-router eigrp 1
+! --- 4. ENRUTAMIENTO DINÁMICO (EIGRP) ---
+router eigrp 100
+ network 10.0.0.0 0.0.0.255
  network 172.16.0.0 0.0.0.255
- ! NOTA: En Fase 3 se PUEDE dejar split-horizon activo o inactivo, 
- ! pero "no ip next-hop-self" sigue siendo una buena práctica en Hubs.
- no ip next-hop-self eigrp 1
-exit
+ ! Comandos obligatorios para romper Split-Horizon en el túnel:
+ no ip split-horizon eigrp 100
+ no ip next-hop-self eigrp 100
+2. CONFIGURACIÓN DE r2 (Spoke 1 - Conectado a PC1)
+Plaintext
+! --- 1. INTERFACES FÍSICAS ---
+interface GigabitEthernet0/0
+ description WAN-Publica
+ ip address 12.8.39.11 255.255.255.0
+ no shutdown
+!
+interface GigabitEthernet0/1
+ description LAN-PC1
+ ip address 172.16.1.1 255.255.255.0
+ no shutdown
 
-
-R2 (SPOKE 1 / Izquierda)
-Los Spokes en Fase 3 deben incluir obligatoriamente el comando ip nhrp shortcut dentro de la interfaz de túnel para poder modificar dinámicamente su tabla de rutas cuando el Hub los redireccione.
-
-
-configure terminal
-
-! ==========================================================
-! 1. CONFIGURACIÓN CRIPTOGRÁFICA IKEv2 (FASE 1)
-! ==========================================================
-crypto ikev2 proposal PROP-DMVPN-V2
- encryption aes-gcm-256
- group 19
-exit
-
-crypto ikev2 profile PERFIL-IKEv2-SPOKE
- match identity remote address 192.8.39.1 255.255.255.252
- authentication local pre-share key ClaveDMVPN123
- authentication remote pre-share key ClaveDMVPN123
-exit
-
-! ==========================================================
-! 2. CONFIGURACIÓN DE IPsec (FASE 2)
-! ==========================================================
-crypto ipsec transform-set TS-DMVPN-V2 esp-gcm 256
+! --- 2. CONFIGURACIÓN IKEv2 (IPSec) ---
+crypto ikev2 proposal DMVPN_PROP 
+ encryption aes-cbc-256
+ integrity sha256
+ group 14
+!
+crypto ikev2 policy DMVPN_POLICY 
+ proposal DMVPN_PROP
+!
+crypto ikev2 keyring DMVPN_KEYRING
+ peer HUB
+  address 12.8.39.1
+  pre-shared-key cisco123
+!
+crypto ikev2 profile DMVPN_IKEV2_PROFILE
+ match identity remote address 12.8.39.1 255.255.255.255
+ identity local address 12.8.39.11
+ authentication remote pre-share
+ authentication local pre-share
+ keyring local DMVPN_KEYRING
+!
+crypto ipsec transform-set TS_DMVPN esp-aes 256 esp-sha256-hmac 
  mode transport
-exit
+!
+crypto ipsec profile IPSEC_DMVPN_PROFILE
+ set transform-set TS_DMVPN 
+ set ikev2-profile DMVPN_IKEV2_PROFILE
 
-crypto ipsec profile PROTECT-DMVPN-V2
- set transform-set TS-DMVPN-V2
- set ikev2-profile PERFIL-IKEv2-SPOKE
-exit
-
-! ==========================================================
-! 3. INTERFACES FÍSICAS Y RUTA POR DEFECTO
-! ==========================================================
-interface GigabitEthernet1/0
- description Enlace WAN hacia el Hub
- ip address 192.8.39.2 255.255.255.252
- no shutdown
-exit
-
-interface GigabitEthernet2/0
- description Gateway LAN local
- ip address 192.8.39.17 255.255.255.240
- no shutdown
-exit
-
-ip route 0.0.0.0 0.0.0.0 192.8.39.1
-
-! ==========================================================
-! 4. INTERFAZ TÚNEL MULTIPUNTO (OVERLAY FASE 3)
-! ==========================================================
+! --- 3. INTERFAZ TÚNEL mGRE (Fase 3) ---
 interface Tunnel0
- description INTERFAZ DMVPN FASE 3 SPOKE
- ip address 172.16.0.2 255.255.255.0
+ ip address 10.0.0.11 255.255.255.0
  no ip redirects
- ip nhrp authentication TokenNHRP3
+ ip mtu 1400
+ ip tcp adjust-mss 1360
  ip nhrp network-id 99
- ip nhrp nhs 172.16.0.1
- ip nhrp map 172.16.0.1 192.8.39.1
- ip nhrp map multicast 192.8.39.1
- ! --- CLAVE FASE 3: El Spoke reescribe su tabla de rutas para el atajo ---
+ ! Comando para permitir atajos directos:
  ip nhrp shortcut
- tunnel source GigabitEthernet1/0
+ ! Mapeos estáticos hacia el Next Hop Server (Hub):
+ ip nhrp map 10.0.0.1 12.8.39.1
+ ip nhrp map multicast 12.8.39.1
+ ip nhrp nhs 10.0.0.1
+ tunnel source GigabitEthernet0/0
  tunnel mode gre multipoint
- tunnel protection ipsec profile PROTECT-DMVPN-V2
+ tunnel protection ipsec profile IPSEC_DMVPN_PROFILE
+
+! --- 4. ENRUTAMIENTO DINÁMICO (EIGRP) ---
+router eigrp 100
+ network 10.0.0.0 0.0.0.255
+ network 172.16.1.0 0.0.0.255
+3. CONFIGURACIÓN DE r3 (Spoke 2 - Conectado a PC2)
+Plaintext
+! --- 1. INTERFACES FÍSICAS ---
+interface GigabitEthernet0/0
+ description WAN-Publica
+ ip address 12.8.39.12 255.255.255.0
  no shutdown
-exit
+!
+interface GigabitEthernet0/1
+ description LAN-PC2
+ ip address 172.16.2.1 255.255.255.0
+ no shutdown
 
-! ==========================================================
-! 5. ENRUTAMIENTO DINÁMICO (EIGRP)
-! ==========================================================
-router eigrp 1
- network 172.16.0.0 0.0.0.255
- network 192.8.39.16 0.0.0.15
- passive-interface GigabitEthernet2/0
-exit
-
-
-R3 (SPOKE 2 / Derecha)
-
-
-configure terminal
-
-! ==========================================================
-! 1. CONFIGURACIÓN CRIPTOGRÁFICA IKEv2 (FASE 1)
-! ==========================================================
-crypto ikev2 proposal PROP-DMVPN-V2
- encryption aes-gcm-256
- group 19
-exit
-
-crypto ikev2 profile PERFIL-IKEv2-SPOKE
- match identity remote address 192.8.39.5 255.255.255.252
- authentication local pre-share key ClaveDMVPN123
- authentication remote pre-share key ClaveDMVPN123
-exit
-
-! ==========================================================
-! 2. CONFIGURACIÓN DE IPsec (FASE 2)
-! ==========================================================
-crypto ipsec transform-set TS-DMVPN-V2 esp-gcm 256
+! --- 2. CONFIGURACIÓN IKEv2 (IPSec) ---
+crypto ikev2 proposal DMVPN_PROP 
+ encryption aes-cbc-256
+ integrity sha256
+ group 14
+!
+crypto ikev2 policy DMVPN_POLICY 
+ proposal DMVPN_PROP
+!
+crypto ikev2 keyring DMVPN_KEYRING
+ peer HUB
+  address 12.8.39.1
+  pre-shared-key cisco123
+!
+crypto ikev2 profile DMVPN_IKEV2_PROFILE
+ match identity remote address 12.8.39.1 255.255.255.255
+ identity local address 12.8.39.12
+ authentication remote pre-share
+ authentication local pre-share
+ keyring local DMVPN_KEYRING
+!
+crypto ipsec transform-set TS_DMVPN esp-aes 256 esp-sha256-hmac 
  mode transport
-exit
+!
+crypto ipsec profile IPSEC_DMVPN_PROFILE
+ set transform-set TS_DMVPN 
+ set ikev2-profile DMVPN_IKEV2_PROFILE
 
-crypto ipsec profile PROTECT-DMVPN-V2
- set transform-set TS-DMVPN-V2
- set ikev2-profile PERFIL-IKEv2-SPOKE
-exit
-
-! ==========================================================
-! 3. INTERFACES FÍSICAS Y RUTA POR DEFECTO
-! ==========================================================
-interface GigabitEthernet1/0
- description Enlace WAN hacia el Hub
- ip address 192.8.39.6 255.255.255.252
- no shutdown
-exit
-
-interface GigabitEthernet2/0
- description Gateway LAN local
- ip address 192.8.39.33 255.255.255.240
- no shutdown
-exit
-
-ip route 0.0.0.0 0.0.0.0 192.8.39.5
-
-! ==========================================================
-! 4. INTERFAZ TÚNEL MULTIPUNTO (OVERLAY FASE 3)
-! ==========================================================
+! --- 3. INTERFAZ TÚNEL mGRE (Fase 3) ---
 interface Tunnel0
- description INTERFAZ DMVPN FASE 3 SPOKE 2
- ip address 172.16.0.3 255.255.255.0
+ ip address 10.0.0.12 255.255.255.0
  no ip redirects
- ip nhrp authentication TokenNHRP3
+ ip mtu 1400
+ ip tcp adjust-mss 1360
  ip nhrp network-id 99
- ip nhrp nhs 172.16.0.1
- ip nhrp map 172.16.0.1 192.8.39.5
- ip nhrp map multicast 192.8.39.5
- ! --- CLAVE FASE 3: Habilitar modificación de rutas por atajo ---
+ ! Comando para permitir atajos directos:
  ip nhrp shortcut
- tunnel source GigabitEthernet1/0
+ ! Mapeos estáticos hacia el Next Hop Server (Hub):
+ ip nhrp map 10.0.0.1 12.8.39.1
+ ip nhrp map multicast 12.8.39.1
+ ip nhrp nhs 10.0.0.1
+ tunnel source GigabitEthernet0/0
  tunnel mode gre multipoint
- tunnel protection ipsec profile PROTECT-DMVPN-V2
- no shutdown
-exit
+ tunnel protection ipsec profile IPSEC_DMVPN_PROFILE
 
-! ==========================================================
-! 5. ENRUTAMIENTO DINÁMICO (EIGRP)
-! ==========================================================
-router eigrp 1
- network 172.16.0.0 0.0.0.255
- network 192.8.39.32 0.0.0.15
- passive-interface GigabitEthernet2/0
-exit
+! --- 4. ENRUTAMIENTO DINÁMICO (EIGRP) ---
+router eigrp 100
+ network 10.0.0.0 0.0.0.255
